@@ -563,6 +563,14 @@ function compare_record(rec::Vector{RecordEntry}, ref::AbstractDict; tolerances:
 end
 
 """
+    native_fma() -> Bool
+
+Whether the current target has native fused multiply-add (the records were produced
+on such a target). The predicate of every host-dependent rule of the frozen records.
+"""
+native_fma() = Core.Intrinsics.have_fma(Float32)
+
+"""
     host_tolerances(path = HOST_TOLERANCES_PATH) -> Dict{String,Float64}
 
 Per-key tolerances (in eps of the reference value) that apply on the current
@@ -573,7 +581,7 @@ result is empty and every value must match bit for bit.
 function host_tolerances(path::AbstractString = HOST_TOLERANCES_PATH)
     tol = Dict{String,Any}()
     t = TOML.parsefile(path)
-    if !Core.Intrinsics.have_fma(Float32)
+    if !native_fma()
         for (name, sec) in t
             startswith(name, "no_native_fma") || continue
             mode = get(sec, "tolerance_mode", "value")

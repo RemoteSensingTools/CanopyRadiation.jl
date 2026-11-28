@@ -10,6 +10,27 @@ Pages = ["two_stream.jl"]
 Order = [:type, :function]
 ```
 
+## PIFM Layer Rates
+
+```@autodocs
+Modules = [CanopyRadiation]
+Pages = ["pifm_rates.jl"]
+Order = [:type, :function]
+```
+
+## Cancellation-Free Layer Responses
+
+[`StableTwoStream`](@ref) integrates the layer absorptances directly and
+[`solve_column_responses!`](@ref) returns the responses to unit direct and unit
+diffuse irradiance in one pass, with separate ground albedos for the direct beam and
+diffuse light.
+
+```@autodocs
+Modules = [CanopyRadiation]
+Pages = ["stable_responses.jl"]
+Order = [:type, :function]
+```
+
 ## Emitting Cavity Solvers
 
 ```@autodocs

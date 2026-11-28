@@ -18,6 +18,8 @@ Source files, one per process or software boundary:
   hashing, broadcasting and conversion shared by every record;
   `buffer_aliasing.jl`: output-buffer aliasing checks.
 - `two_stream.jl`: two-stream layer rates and operators, passive column solvers;
+  `pifm_rates.jl`: the PIFM layer-rate closure; `stable_responses.jl`: the
+  cancellation-free layer responses and paired direct/diffuse column responses;
   `emission_transport.jl`: volume emission, emitting layers and cavity solvers;
   `column_sweeps.jl`: the adding sweeps shared by the vector and batch solvers;
   `column_batch.jl`: `KernelAbstractions` batch column kernels.
@@ -73,6 +75,8 @@ include("precision.jl")
 include("records.jl")
 include("buffer_aliasing.jl")
 include("two_stream.jl")
+include("pifm_rates.jl")
+include("stable_responses.jl")
 include("emission_transport.jl")
 include("column_sweeps.jl")
 include("column_batch.jl")
@@ -91,15 +95,22 @@ include("device_storage.jl")
 export AbstractTwoStreamMethod,
     NativeTwoStream,
     AnalyticTwoStream,
+    StableTwoStream,
     CanopyRates,
     foursail_canopy_rates,
+    PIFMClosure,
+    pifm_canopy_rates,
     LayerOperator,
+    LayerResponse,
+    layer_response,
     diffuse_response,
     layer_operator,
     interior_flux,
     ColumnFluxWorkspace,
     solve_column!,
-    solve_column
+    solve_column,
+    ColumnResponseWorkspace,
+    solve_column_responses!
 export AbstractVolumeEmission,
     NoEmission,
     UniformEmission,

@@ -24,6 +24,12 @@ const POPULATION_FIELDS = (:depth_index, :orientation_index, :sunlit, :mirrored_
 # prepare_anchor_basis fields that are copies of its inputs (not recorded);
 # `labels` is recorded as three integer vectors instead.
 const ANCHOR_BASIS_INPUT_COPIES = (:labels, :forcing, :eta, :anchors, :native)
+# The five CanopyRates fields of v0.1.0. CanopyRadiation 0.3.0 added a sixth field,
+# `beam_absorptance`, which the v0.1.0 record cannot contain; it is tested against
+# 1 - (R + T) in test/stable_responses.jl.
+v010_rates(r) = (; absorption = r.absorption, backscatter = r.backscatter, beam_up = r.beam_up,
+    beam_down = r.beam_down, extinction = r.extinction)
+
 fmat(::Type{FT}, values, shape) where {FT} = reshape(fl(FT, values), fx_shape(shape))
 
 function api_law_list(::Type{FT}, fx) where {FT}
@@ -160,10 +166,10 @@ function compute_api_record(::Type{FT}, fx) where {FT}
         r, t = fl(FT, c["reflectance"]), fl(FT, c["transmittance"])
         if haskey(c, "clumping")
             add!("foursail_canopy_rates/clumped/$(c["name"])", "foursail_canopy_rates(geom, r, t, clumping)",
-                foursail_canopy_rates(geom, r, t, fl(FT, c["clumping"])))
+                v010_rates(foursail_canopy_rates(geom, r, t, fl(FT, c["clumping"]))))
         else
             add!("foursail_canopy_rates/plain/$(c["name"])", "foursail_canopy_rates(geom, r, t)",
-                foursail_canopy_rates(geom, r, t))
+                v010_rates(foursail_canopy_rates(geom, r, t)))
         end
     end
 

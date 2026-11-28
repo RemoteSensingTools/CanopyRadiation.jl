@@ -42,6 +42,38 @@ CUDA.allowscalar(false)
             )
         end
 
+        # 1b. CanopyRadiation 0.3.0: @. broadcast of pifm_canopy_rates (default and explicit
+        # closure, G_dir ≠ G_hemi, μ = 0 horizon sentinel, conservative leaves) and of
+        # layer_response with StableTwoStream, against the CPU methods.
+        μ_h = FT[i % 7 == 0 ? 0 : 0.05 + 0.9 * i / nb for i in 1:nb]
+        gdir_h = FT.(range(0.1, 0.9; length = nb))
+        cons_h = [i % 5 == 0 ? one(FT) - rho_h[i] : tau_h[i] for i in 1:nb]   # ρ + τ = 1 on every fifth
+        area_h = FT[(1e-6, 0.4, 1.3, 3.5)[mod1(i, 4)] for i in 1:nb]
+        closure = PIFMClosure(FT; diffusivity = FT(1.66), isotropic_backscatter_fraction = FT(0.5))
+        method = StableTwoStream(FT)
+        pifm_d = pifm_canopy_rates.(rho_d, CuArray(cons_h), FT(0.5), FT(0.6), CuArray(μ_h))
+        pifm_c_d = pifm_canopy_rates.((closure,), rho_d, CuArray(cons_h), CuArray(gdir_h), FT(0.5), FT(0.6), CuArray(μ_h))
+        resp_d = layer_response.((method,), pifm_d, CuArray(area_h))
+        resp_c_d = layer_response.((method,), pifm_c_d, CuArray(area_h))
+        resp_4_d = layer_response.((method,), rates_d, CuArray(area_h))
+        @test pifm_d isa CuArray{CanopyRates{FT}} && resp_d isa CuArray{LayerResponse{FT}}
+        pifm_h, pifm_c_h = Array(pifm_d), Array(pifm_c_d)
+        resp_h, resp_c_h, resp_4_h = Array(resp_d), Array(resp_c_d), Array(resp_4_d)
+        close_record(a, b) = all(f -> isapprox(getfield(a, f), getfield(b, f); rtol, atol = eps(FT)), fieldnames(typeof(a)))
+        for i in 1:nb
+            r_cpu = pifm_canopy_rates(rho_h[i], cons_h[i], FT(0.5), FT(0.6), μ_h[i])
+            rc_cpu = pifm_canopy_rates(closure, rho_h[i], cons_h[i], gdir_h[i], FT(0.5), FT(0.6), μ_h[i])
+            @test close_record(pifm_h[i], r_cpu)
+            @test close_record(pifm_c_h[i], rc_cpu)
+            @test close_record(resp_h[i], layer_response(method, r_cpu, area_h[i]))
+            @test close_record(resp_c_h[i], layer_response(method, rc_cpu, area_h[i]))
+            @test close_record(resp_4_h[i],
+                layer_response(method, foursail_canopy_rates(geom, rho_h[i], tau_h[i], FT(0.9)), area_h[i]))
+            # Exact zeros stay exact on the device: horizon sentinel and conservative leaves.
+            iszero(μ_h[i]) && @test iszero(pifm_h[i].extinction) && iszero(resp_h[i].direct_absorptance)
+            i % 5 == 0 && @test iszero(resp_h[i].diffuse_absorptance)
+        end
+
         # 2. Batch passive & emitting column kernels on CuArray
         refl_h = FT(0.08) .+ FT(0.02) .* reshape(FT.(1:(nl * nb)) ./ FT(nl * nb), nl, nb)
         tran_h = FT(0.65) .- FT(0.03) .* reshape(FT.(1:(nl * nb)) ./ FT(nl * nb), nl, nb)
@@ -230,9 +262,15 @@ end
         lhs = LayerHemisphericSource(FT(1.2), FT[0.25, 0.75], FT[0.5, 0.5], fill(FT(0.1), 2, 2), fill(FT(0.2), 2, 2), FT[0.4, 0.5])
         lhs_raw = LayerHemisphericSource(FT(1.2), FT[1.5], FT[1], fill(FT(-0.1), 1, 1), fill(FT(0.2), 1, 1), FT[0.4]; validate = false)
         dlhs = DualLayerHemisphericSource(lhs, lhs)
+        # Workspaces are built with undefined contents; every field gets finite values
+        # before the round trip, so the == comparison below cannot meet a NaN.
         ws = ColumnFluxWorkspace(FT, 3)
-        ws.down .= FT[1, 2, 3, 4]
         we = EmittingColumnWorkspace(FT, 3)
+        for w in (ws, we), (k, f) in enumerate(fieldnames(typeof(w)))
+            x = getfield(w, f)
+            x .= FT.(k .* (1:length(x)))
+        end
+        ws.down .= FT[1, 2, 3, 4]
         we.net_layer .= FT[1, -1, 2]
         for x in (q, q_raw, lhs, lhs_raw, dlhs, ws, we)
             d = adapt_radiation_storage(CuArray, x)

@@ -197,3 +197,78 @@ end
     ground_absorbed = (one(FT) - soil_reflect) * down[n]
     return (; net_soil, ground_absorbed, generated)
 end
+
+# Layer `s` of a column of `LayerResponse`s (StableTwoStream), converted to FT.
+@inline _layer_at(layers::ColumnView{<:AbstractVector{<:LayerResponse}}, s::Int, ::Type{FT}) where {FT} =
+    convert(LayerResponse{FT}, layers[s])
+
+#     _response_column_sweep!(direct, diffuse, beam, reflect, source, layers, n, soil_direct, soil_diffuse, has_beam)
+#
+# Paired unit responses of a column of `n` `LayerResponse`s (`solve_column_responses!`):
+# layer absorptances for unit direct (`direct`) and unit diffuse (`diffuse`) incidence
+# at the top, above Lambertian ground with albedo `soil_direct` for the direct beam and
+# `soil_diffuse` for diffuse light. `beam`, `reflect`, `source` (`n + 1` interfaces)
+# receive the unscattered beam, the reflectance of everything below an interface and
+# the beam-generated upward source there. Returns ground absorption and top
+# reflection of each response.
+#
+# CanopyColumn's `canopy_two_stream_absorption!` (layers ground to top, interface
+# `i = 1` at the ground) operation for operation, with layer `i` there being layer
+# `s = n - i` here and interface `i` being interface `n + 1 - i`. Layer absorption is
+# integrated inside the layer (`direct_absorptance`, `diffuse_absorptance` times the
+# fluxes entering it), never a flux difference; the adding denominator
+# `T + A_dif + R (1 - R_below)` is `1 - R R_below` without its cancellation.
+@inline function _response_column_sweep!(
+    direct,
+    diffuse,
+    beam,
+    reflect,
+    source,
+    layers,
+    n::Int,
+    soil_direct,
+    soil_diffuse,
+    has_beam::Bool,
+)
+    FT = typeof(soil_direct)
+    z, o = zero(FT), one(FT)
+    beam[0] = has_beam ? o : z
+    for s in 0:(n - 1)
+        p = _layer_at(layers, s, FT)
+        beam[s + 1] = beam[s] * p.beam_transmission
+    end
+    reflect[n] = soil_diffuse
+    source[n] = soil_direct * beam[n]
+    for s in (n - 1):-1:0
+        p = _layer_at(layers, s, FT)
+        u, d, r, t, a_dif =
+            p.beam_up, p.beam_down, p.reflection, p.transmission, p.diffuse_absorptance
+        r_below = reflect[s + 1]
+        den = t + a_dif + r * (o - r_below)
+        invden = inv(den)
+        reflect[s] = r + t * _divide_by(r_below * t, den, invden)
+        source[s] = has_beam ?
+            u * beam[s] + t * _divide_by(source[s + 1] + r_below * d * beam[s], den, invden) : z
+    end
+    d_dir, d_dif = z, o
+    for s in 0:(n - 1)
+        p = _layer_at(layers, s, FT)
+        d, r, t, a_dir, a_dif =
+            p.beam_down, p.reflection, p.transmission, p.direct_absorptance, p.diffuse_absorptance
+        r_below = reflect[s + 1]
+        s_below = source[s + 1]
+        den = t + a_dif + r * (o - r_below)
+        invden = inv(den)
+        d_dir_bottom = has_beam ? _divide_by(t * d_dir + d * beam[s] + r * s_below, den, invden) : z
+        d_dif_bottom = _divide_by(t * d_dif, den, invden)
+        direct[s] = has_beam ? a_dir * beam[s] + a_dif * (d_dir + r_below * d_dir_bottom + s_below) : z
+        diffuse[s] = a_dif * (d_dif + r_below * d_dif_bottom)
+        d_dir, d_dif = d_dir_bottom, d_dif_bottom
+    end
+    return (;
+        ground_direct = (o - soil_direct) * beam[n] + (o - soil_diffuse) * d_dir,
+        ground_diffuse = (o - soil_diffuse) * d_dif,
+        reflected_direct = source[0],
+        reflected_diffuse = reflect[0],
+    )
+end

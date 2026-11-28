@@ -26,8 +26,9 @@ include("forwarddiff_hooks.jl")
             ignore = (:Dual, :value, :partials),
         ) === nothing
         # adapt_radiation_storage rebuilds objects through `Base.typename(T).wrapper`,
-        # which Base does not declare public.
-        @test check_all_qualified_accesses_are_public(CanopyRadiation; ignore = (:typename,)) === nothing
+        # and the output-buffer alias check uses `Base.mightalias` (which has a Base
+        # docstring); Base declares neither public.
+        @test check_all_qualified_accesses_are_public(CanopyRadiation; ignore = (:typename, :mightalias)) === nothing
     end
 
     @static if isdefined(Docs, :undocumented_names)

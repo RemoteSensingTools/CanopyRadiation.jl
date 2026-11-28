@@ -2,6 +2,85 @@
 
 All notable changes to `CanopyRadiation.jl` are documented in this file.
 
+## [0.3.0] - unreleased
+
+The version in `Project.toml` is not bumped yet.
+
+Adds the cancellation-free two-stream path of CanopyColumn (`radiation/
+two_stream_absorption.jl`), ported operation for operation: with the same inputs and
+the default `PIFMClosure` and `StableTwoStream` it returns the same bits as the donor in
+`Float32` and `Float64` on the same execution target (checked on 25 000 random columns
+per precision on an x86-64 host with native FMA, and frozen in
+`test/frozen_record/reference_stable.toml`). On a CPU target without native FMA, Base's
+`exp`/`expm1`/`sinh` round differently: a review reported one `Float32` value of the
+record 1 ulp away there (the donor moves the same way). The record comparison is exact
+on native-FMA targets and skipped elsewhere (`@test_skip`, no record exists for those
+targets; one can be added by running `test/frozen_record/generate_stable.jl` there);
+the invariant and analytic tests of the stable path run on every target.
+`NativeTwoStream`, `AnalyticTwoStream`, the emission transport and every frozen v0.1.0
+record are unchanged.
+
+### Added
+- `pifm_canopy_rates(ρ, τ, G_dir, G_hemi, β, μ)` and `pifm_canopy_rates(ρ, τ, G, β, μ)`:
+  two-stream layer rates per unit one-sided plant area (`G_hemi` sets the diffuse
+  rates, `G_dir / μ` the beam extinction). At `μ = 0` the rates carry the sentinel
+  extinction 0 (no beam rates), which must be paired with `has_beam = false`. The
+  closure is `PIFMClosure`, passed as an optional first argument, with four parameters:
+  `diffusivity` `D` (in `[1, 4]`: at least the vertical path, at most twice the
+  isotropic value 2), `isotropic_backscatter_fraction` `β₀` (in `[0, 1/2]`),
+  `scattering_floor` and `optics_roundoff`; the backscatter coefficients are derived
+  from `D` and `β₀`, so no inconsistent set can be built. The defaults `D = 2`,
+  `β₀ = 3/8` are PIFM with RRTMGP's legacy canopy asymmetry mapping; for opaque
+  leaves (`τ = 0`), `D = 1.66`, `β₀ = 1/2` gives the grey longwave (Elsasser) rates
+  `1.66 G_hemi ε` and `1.66 G_hemi ρ` (for `τ > 0` the backscatter is
+  `D G_hemi min(ω, ρ/ω)`). Derivatives with respect to the closure parameters
+  propagate (ForwardDiff). Defaults and bounds are named constants
+  (`PIFM_DIFFUSIVITY`, `PIFM_ISOTROPIC_BACKSCATTER_FRACTION`, `PIFM_OPTICS_ROUNDOFF_EPS`,
+  `PIFM_DIFFUSIVITY_MIN/MAX`, `PIFM_MAX_BACKSCATTER_FRACTION`; not exported).
+- `StableTwoStream <: AbstractTwoStreamMethod` (fields `thin_norm = 1/2`,
+  `series_terms = precision(FT)`, `series_tolerance = eps(FT)`,
+  `dual_series_limit = sqrt(sqrt(eps(FT)))`; admissible ranges derived from the
+  accuracy of the series and of the doubling: `eps^(1/4) ≤ thin_norm ≤ 1`,
+  `series_terms` in `1:typemax(Int)` completing the series to `eps`,
+  `series_tolerance ≤ eps`, `dual_series_limit` with `q^9/18! ≤ eps`; supported
+  domain: rates far from overflow), the record `LayerResponse` (the five operator
+  numbers plus `direct_absorptance` and `diffuse_absorptance`) and
+  `layer_response(method, rates, area)`. The layer area must lie in
+  `[0, STABLE_MAX_LAYER_AREA]` (`1e3` one-sided plant area per ground area; real
+  layers stay below about 10). Doubling divides by `(t + a_dif)(1 + r)`
+  instead of `1 - r²`; `layer_operator` and `interior_flux` accept `StableTwoStream`,
+  and `LayerOperator(::LayerResponse)` drops the absorptances.
+- `ColumnResponseWorkspace` (five independently typed writable vectors) and
+  `solve_column_responses!(ws, layers, soil_direct, soil_diffuse, has_beam)`: layer
+  absorptances for unit direct and unit diffuse irradiance in one pass, separate
+  ground albedos for the direct beam and diffuse light, ground absorption and top reflection of each response, zero allocations.
+  Layers run top to bottom; a ground-to-top caller passes reversed views and gets the
+  donor's bits.
+- ForwardDiff through `pifm_canopy_rates`, `layer_response` and
+  `solve_column_responses!` (optics, projections, area, albedos, closure parameters),
+  finite at exactly conservative scattering (the layer series is smooth through zero
+  absorption; the one-sided derivative from `ρ + τ < 1` comes from the cap `ω ≤ 1`
+  of the rates) and exact at zero or tiny beam rates (e.g. with respect to `G_dir` at
+  0): for dual numbers the source series runs all `series_terms` terms. A dual value
+  can therefore differ from the plain-float result in the last bits (measured: at most
+  3 ulp, in 0.26 % / 0.06 % of `Float32` / `Float64` closed-form layers), besides the
+  documented difference on the even-series branch.
+
+### Changed
+- The output-buffer alias check (all workspaces and batch kernels) also rejects
+  buffers that share memory through different parent objects (for example a view of
+  `reshape(A, :)` next to a view of `A`), using `Base.mightalias`; disjoint views of
+  one parent are accepted as before.
+
+### Breaking
+- `CanopyRates` has a sixth field, `beam_absorptance` (dimensionless single-hit leaf
+  absorptance of the direct beam, unchanged by clumping). `foursail_canopy_rates`
+  fills it with `1 - (R + T)`; the five-argument constructor, kept, sets it to
+  `max(0, k - (s_b + s_f)) / k` (0 for `k = 0`). Code that compares or hashes whole
+  records, or iterates their fields, sees the extra field; every result of `NativeTwoStream`,
+  `AnalyticTwoStream` and the column solvers is unchanged. The frozen v0.1.0 API
+  record now reads the five v0.1.0 fields of the 4SAIL rates.
+
 ## [0.2.0] - 2026-11-17
 
 Internal refactor of the whole package. No exported name was removed or renamed, no

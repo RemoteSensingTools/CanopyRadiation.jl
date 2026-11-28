@@ -14,8 +14,28 @@ function _unwrap_nonview_parent(A::AbstractArray)
     return curr
 end
 
+# Whether `a` and `b` may share memory. Views of one parent object are compared by
+# their index ranges (disjoint ranges of one parent do not alias). Arrays rooted in
+# different objects can still share storage (since Julia 1.11 `reshape` of an
+# `Array` is a new `Array` on the same memory); for those, `Base.mightalias`
+# decides (it compares the data identifiers of the underlying memory, and is
+# conservative: it may report sharing for disjoint parts of one memory block).
 function _arrays_alias(a::AbstractArray, b::AbstractArray)
     (isempty(a) || isempty(b)) && return false
+    return _same_parent_alias(a, b) || (!_same_root(a, b) && Base.mightalias(a, b))
+end
+
+# Root storage object of an array (through views, reshapes and other wrappers).
+function _root(A::AbstractArray)
+    curr = A
+    while parent(curr) !== curr
+        curr = parent(curr)
+    end
+    return curr
+end
+_same_root(a::AbstractArray, b::AbstractArray) = _root(a) === _root(b)
+
+function _same_parent_alias(a::AbstractArray, b::AbstractArray)
     ua = _unwrap_nonview_parent(a)
     ub = _unwrap_nonview_parent(b)
     ua === ub && return true

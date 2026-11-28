@@ -9,6 +9,7 @@ include("precision_and_records.jl")
 include("frozen_record.jl")
 include("frozen_record_api.jl")
 include("frozen_record_regimes.jl")
+include("stable_responses.jl")
 
 @testset "0-ULP donor parity, Native vs Analytic two-stream, and 7-field cavity conservation" begin
     for FT in (Float32, Float64)
@@ -35,6 +36,7 @@ include("frozen_record_regimes.jl")
                 geom.sdb * r + geom.sdf * t,
                 geom.sdf * r + geom.sdb * t,
                 geom.ks,
+                one(FT) - (r + t),
             )
             @test rates[i] === donor
         end

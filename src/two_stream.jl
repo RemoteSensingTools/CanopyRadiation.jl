@@ -2,7 +2,7 @@
     AbstractTwoStreamMethod
 
 Supertype for homogeneous-slab two-stream operator closures
-([`NativeTwoStream`](@ref) and [`AnalyticTwoStream`](@ref)).
+([`NativeTwoStream`](@ref), [`AnalyticTwoStream`](@ref) and [`StableTwoStream`](@ref)).
 """
 abstract type AbstractTwoStreamMethod <: RadiationRecord end
 
@@ -85,26 +85,60 @@ struct AnalyticTwoStream <: AbstractTwoStreamMethod end
 @inline _precision_operands(m::NativeTwoStream) = (m,)
 
 """
+    CanopyRates(absorption, backscatter, beam_up, beam_down, extinction, beam_absorptance)
     CanopyRates(absorption, backscatter, beam_up, beam_down, extinction)
 
-Store differential two-stream coefficients per unit one-sided leaf area index
-(`LAI`), where diffuse attenuation is `a = absorption + backscatter`.
+Store differential two-stream coefficients per unit one-sided plant area (leaves and
+any stems or other elements the closure counts; the leaf area index `LAI` when only
+leaves are counted), where diffuse attenuation is `a = absorption + backscatter`,
+together with the dimensionless single-hit leaf absorptance of the direct beam.
 
-All five rates must be floating-point numbers of one precision: `Float32` with
-`Float64`, integers, rationals and irrationals throw an `ArgumentError`; a
-`Float64` mixed with a `Float64`-valued dual number promotes to the dual.
+The five rates and the absorptance must be floating-point numbers of one precision:
+`Float32` with `Float64`, integers, rationals and irrationals throw an
+`ArgumentError`; a `Float64` mixed with a `Float64`-valued dual number promotes to
+the dual.
+
+`beam_absorptance` is the fraction of an intercepted direct-beam photon that the
+leaf absorbs on first contact, `1 - ω` for leaf single-scattering albedo `ω`. It is
+dimensionless, so clumping (which scales the five rates) leaves it unchanged. In
+exact arithmetic `extinction * beam_absorptance == extinction - (beam_up + beam_down)`;
+storing it avoids that subtraction, which cancels as `ω → 1`.
+[`foursail_canopy_rates`](@ref) and [`pifm_canopy_rates`](@ref) fill it directly.
+The five-argument constructor recovers it as
+`max(0, extinction - (beam_up + beam_down)) / extinction`, and as `0` for zero
+extinction (value of `extinction` exactly zero; for a dual `extinction` with zero
+value this also sets the derivative of `beam_absorptance` to zero, so pass the sixth
+argument when differentiating through zero extinction, e.g. with respect to
+clumping at zero). Only [`StableTwoStream`](@ref) reads it; [`NativeTwoStream`](@ref)
+and [`AnalyticTwoStream`](@ref) use the five rates.
+
+The constructors do not check physical consistency. Rates built by hand should
+satisfy what the closures guarantee: all six values nonnegative and finite,
+`beam_absorptance ≤ 1`, the beam partition `beam_up + beam_down + extinction ·
+beam_absorptance = extinction` (otherwise the direct energy closure of
+[`layer_response`](@ref) fails by `(1 - exp(-k L))` times the defect divided by `k`),
+and, for a passive leaf, diffuse scattering no larger than the diffuse interception.
+Negative rates can make [`StableTwoStream`](@ref) take the square root of a negative
+number.
 
 # Fields
-- `absorption::FT`: diffuse absorption rate `α = a - b` per unit `LAI`.
-- `backscatter::FT`: diffuse backward scattering rate `b` per unit `LAI`.
-- `beam_up::FT`: upward diffuse scatter from direct beam `s_b` per unit `LAI`.
-- `beam_down::FT`: downward diffuse scatter from direct beam `s_f` per unit `LAI`.
-- `extinction::FT`: direct-beam extinction rate `k` per unit `LAI`.
+- `absorption::FT`: diffuse absorption rate `α = a - b` per unit plant area.
+- `backscatter::FT`: diffuse backward scattering rate `b` per unit plant area.
+- `beam_up::FT`: upward diffuse scatter from direct beam `s_b` per unit plant area.
+- `beam_down::FT`: downward diffuse scatter from direct beam `s_f` per unit plant area.
+- `extinction::FT`: direct-beam extinction rate `k` per unit plant area.
+- `beam_absorptance::FT`: single-hit leaf absorptance of the direct beam (dimensionless).
 
 # Examples
 ```jldoctest
-julia> r = CanopyRates(0.12, 0.08, 0.05, 0.06, 0.7)
-CanopyRates{Float64}(0.12, 0.08, 0.05, 0.06, 0.7)
+julia> r = CanopyRates(0.8, 0.15, 0.05, 0.05, 0.5, 0.8)   # PIFM: ρ = τ = 0.1, G = β = 0.5, μ = 1
+CanopyRates{Float64}(0.8, 0.15, 0.05, 0.05, 0.5, 0.8)
+
+julia> r.beam_up + r.beam_down + r.extinction * r.beam_absorptance ≈ r.extinction
+true
+
+julia> CanopyRates(0.12, 0.08, 0.05, 0.06, 0.7).beam_absorptance ≈ (0.7 - 0.11) / 0.7
+true
 ```
 """
 struct CanopyRates{FT<:Real} <: RadiationRecord
@@ -113,6 +147,19 @@ struct CanopyRates{FT<:Real} <: RadiationRecord
     beam_up::FT
     beam_down::FT
     extinction::FT
+    beam_absorptance::FT
+
+    function CanopyRates{FT}(
+        absorption::FT,
+        backscatter::FT,
+        beam_up::FT,
+        beam_down::FT,
+        extinction::FT,
+        beam_absorptance::FT,
+    ) where {FT<:Real}
+        same_precision(FT)
+        return new{FT}(absorption, backscatter, beam_up, beam_down, extinction, beam_absorptance)
+    end
 
     function CanopyRates{FT}(
         absorption::FT,
@@ -122,8 +169,42 @@ struct CanopyRates{FT<:Real} <: RadiationRecord
         extinction::FT,
     ) where {FT<:Real}
         same_precision(FT)
-        return new{FT}(absorption, backscatter, beam_up, beam_down, extinction)
+        return new{FT}(
+            absorption,
+            backscatter,
+            beam_up,
+            beam_down,
+            extinction,
+            _implied_beam_absorptance(beam_up, beam_down, extinction),
+        )
     end
+end
+
+# Single-hit beam absorptance implied by five rates (subtracts nearly equal numbers
+# as ω → 1; the closures fill the field directly instead).
+@inline function _implied_beam_absorptance(beam_up, beam_down, extinction)
+    FT = typeof(extinction)
+    iszero(primal(extinction)) && return zero(FT)
+    return max(zero(FT), extinction - (beam_up + beam_down)) / extinction
+end
+
+@inline function CanopyRates(
+    absorption::Real,
+    backscatter::Real,
+    beam_up::Real,
+    beam_down::Real,
+    extinction::Real,
+    beam_absorptance::Real,
+)
+    FT = common_scalar_type(absorption, backscatter, beam_up, beam_down, extinction, beam_absorptance)
+    return CanopyRates{FT}(
+        convert(FT, absorption),
+        convert(FT, backscatter),
+        convert(FT, beam_up),
+        convert(FT, beam_down),
+        convert(FT, extinction),
+        convert(FT, beam_absorptance),
+    )
 end
 
 @inline function CanopyRates(
@@ -157,7 +238,8 @@ defaulting to `1`) into differential two-stream [`CanopyRates`](@ref).
 
 Leaf absorptance is evaluated internally as `1 - (reflectance + transmittance)`
 so the 4SAIL extinction identity `a = absorption + backscatter = 1 - sigf` holds
-identically. Positional arguments allow broadcasting over CPU and GPU wavelength
+identically; the same value fills `beam_absorptance`, which clumping leaves
+unchanged. Positional arguments allow broadcasting over CPU and GPU wavelength
 vectors via `foursail_canopy_rates.((geom,), reflectance, transmittance)`.
 
 # Examples
@@ -192,12 +274,14 @@ true
     sdb = convert(FT, geom.sdb)
     sdf = convert(FT, geom.sdf)
     ks = convert(FT, geom.ks)
+    leaf_absorptance = one(FT) - (r + t)
     return CanopyRates{FT}(
-        one(FT) - (r + t),
+        leaf_absorptance,
         ddb * r + ddf * t,
         sdb * r + sdf * t,
         sdf * r + sdb * t,
         ks,
+        leaf_absorptance,
     )
 end
 
@@ -220,6 +304,7 @@ end
         om * base.beam_up,
         om * base.beam_down,
         om * base.extinction,
+        base.beam_absorptance,
     )
 end
 
@@ -285,6 +370,10 @@ Base.convert(::Type{LayerOperator{FT}}, op::LayerOperator) where {FT} =
 # ============================================================================
 # Even power series in q = m² h² (smooth through the conservative limit q → 0)
 # ============================================================================
+
+# Degree in q of the three truncated series below (nine terms each, constant
+# included). StableTwoStream bounds its `dual_series_limit` with it.
+const EVEN_SERIES_DEGREE = 8
 
 # cosh(√q)
 @inline function even_cosh_c0(q)
@@ -415,8 +504,9 @@ end
     layer_operator(method::AbstractTwoStreamMethod, rates::CanopyRates, lai)
 
 Assemble the dimensionless [`LayerOperator`](@ref) for a homogeneous layer of
-leaf area index `lai` using `method` ([`NativeTwoStream`](@ref) or
-[`AnalyticTwoStream`](@ref)).
+leaf area index `lai` using `method` ([`NativeTwoStream`](@ref),
+[`AnalyticTwoStream`](@ref) or [`StableTwoStream`](@ref); for the last, the first
+five numbers of its [`layer_response`](@ref), with `lai` finite and nonnegative).
 
 A `lai` that is an exact zero (value and every derivative component, see
 [`CanopyRadiation.exact_zero`](@ref)) returns the identity operator
