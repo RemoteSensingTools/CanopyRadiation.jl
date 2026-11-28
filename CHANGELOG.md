@@ -2,9 +2,10 @@
 
 All notable changes to `CanopyRadiation.jl` are documented in this file.
 
-## [0.3.0] - unreleased
+## [0.3.0] - 2026-11-28
 
-The version in `Project.toml` is not bumped yet.
+All named constants (closure defaults, validation bounds, series truncation) are in
+`src/constants.jl`.
 
 Adds the cancellation-free two-stream path of CanopyColumn (`radiation/
 two_stream_absorption.jl`), ported operation for operation: with the same inputs and

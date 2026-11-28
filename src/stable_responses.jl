@@ -5,27 +5,6 @@
 # `_response_column_sweep!` in column_sweeps.jl.
 # ============================================================================
 
-# Defaults and bounds of StableTwoStream (one place each; derivations in its
-# docstring).
-#
-# Largest sub-slab norm before doubling, 1/2: the donor's thin-slab rule
-# (CanopyColumn `_canopy_absorption_coefficients`, `h · max(a + b, k) ≤ 0.5`).
-const STABLE_THIN_NORM = 0.5
-# Upper bound of thin_norm: for x ≤ 1 no term of the source series exceeds the first.
-const STABLE_MAX_THIN_NORM = 1
-# Lower bound of thin_norm, eps(FT)^(1/4): a sub-slab exponential then represents its
-# optical depth to a relative accuracy of at least eps^(3/4) (three quarters of the
-# digits), and the doubling amplification of the beam transmission, 2^d, stays below
-# 2 · max(a + b, k) · area · eps^(-1/4).
-# (Binary fractions, not Rationals: converting a Rational needs 128-bit integer
-# division, which GPU kernels lack.)
-const STABLE_MIN_THIN_NORM_EPS_POWER = 0.25
-# Largest one-sided plant area of a single layer per unit ground area. Real canopy
-# layers stay below about 10; the bound keeps every optical depth, the number of
-# halvings and the products formed with the layer area far from overflow, and keeps
-# the transmission of a conservative layer (about 1/(b · area)) well above the
-# rounding of an effective reflectance in the column sweep.
-const STABLE_MAX_LAYER_AREA = 1.0e3
 @inline _valid_layer_area(x) = zero(x) <= x <= STABLE_MAX_LAYER_AREA
 @inline _min_thin_norm(::Type{P}) where {P} = P(eps(P)^STABLE_MIN_THIN_NORM_EPS_POWER)
 

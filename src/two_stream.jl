@@ -371,10 +371,6 @@ Base.convert(::Type{LayerOperator{FT}}, op::LayerOperator) where {FT} =
 # Even power series in q = m² h² (smooth through the conservative limit q → 0)
 # ============================================================================
 
-# Degree in q of the three truncated series below (nine terms each, constant
-# included). StableTwoStream bounds its `dual_series_limit` with it.
-const EVEN_SERIES_DEGREE = 8
-
 # cosh(√q)
 @inline function even_cosh_c0(q)
     FT = typeof(q)

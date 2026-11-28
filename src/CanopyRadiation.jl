@@ -72,6 +72,7 @@ import Base.Broadcast: broadcastable
 end
 
 include("precision.jl")
+include("constants.jl")
 include("records.jl")
 include("buffer_aliasing.jl")
 include("two_stream.jl")

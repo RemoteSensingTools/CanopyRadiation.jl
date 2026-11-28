@@ -2,33 +2,6 @@
 # PIFM canopy rates: a second CanopyRates closure next to foursail_canopy_rates
 # ============================================================================
 
-# Defaults and bounds of PIFMClosure (one place each; a later step moves the defaults
-# into parameter files).
-#
-# Diffusivity of the practical improved flux method, D = 2 (Zdunkowski, Welch and Korb
-# 1980; γ₁ - γ₂ = 2(1 - ω)).
-const PIFM_DIFFUSIVITY = 2
-# Backward share of isotropically scattered diffuse light in PIFM, β₀ = 3/8
-# (Zdunkowski et al. 1980; γ₂ = 3ω(1 - g)/4 = D β₀ ω (1 - g)). Written as the exact
-# binary fraction 0.375 (no Rational: its conversion needs 128-bit integer division,
-# which GPU kernels lack).
-const PIFM_ISOTROPIC_BACKSCATTER_FRACTION = 0.375
-# Excess of ρ + τ over 1 accepted as rounding, in eps(FT): CanopyColumn's
-# `_optics_roundoff` convention (16 eps).
-const PIFM_OPTICS_ROUNDOFF_EPS = 16
-# Range of the diffusivity D, the mean slant-path factor of a hemispheric diffuse
-# field: D = ∫ I(μ) dμ / ∫ I(μ) μ dμ (path per unit vertical depth, flux weighted).
-# Lower bound: every slant path is at least the vertical one (1/μ ≥ 1), so D ≥ 1,
-# reached for a vertical beam. Upper bound (generous): twice the isotropic value
-# D = 2, i.e. D ≤ 4, which a radiance growing like μ^(-2/3) toward the horizon
-# reaches (D = (2 - p)/(1 - p) for I ∝ μ^(-p)); the closures in use (Elsasser 1.66,
-# Eddington √3, PIFM 2) lie well inside.
-const PIFM_DIFFUSIVITY_MIN = 1
-const PIFM_DIFFUSIVITY_MAX = 4
-# Largest backward share of isotropically scattered light: one half (the forward
-# share is then never smaller), which keeps 0 ≤ γ₂ ≤ D ω.
-const PIFM_MAX_BACKSCATTER_FRACTION = 0.5
-
 """
     PIFMClosure{FT}
     PIFMClosure(::Type{FT} = Float64; diffusivity = 2, isotropic_backscatter_fraction = 3/8,
